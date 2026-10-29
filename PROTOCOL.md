@@ -150,3 +150,18 @@ PSK 经配对二维码 fragment **带外**分发(`#...&k=<32B b64url>`),永不�
   查本机 PSK 簿(`~/.dsh/dsh-mobile-psks.json`,上限 8 条,多设备共存)。
 - 互操作固定向量:`test/relay-crypto-vectors.json`(dsh-mobile 与
   singleman 双仓同源,Node 生成,Dart 解密+回加密对拍)。
+
+## 6. 直连桥(LAN / Tailscale / ZeroTier 零中转,2026-10-29)
+
+手机与宿主同处可达网络时的**第四条链路**:不经过任何网关与信令面,App 直接
+以 `http://<桥地址>:<端口>` 为 base 走与 loopback 桌面完全同构的 cookie 链。
+
+- 邀请:`dshapp-direct://connect?u=<桥地址 urlencode>&k=<32B b64url 钥匙>&l=<机器名>`
+  (面板「直连桥」区生成 QR;格式钉在 `lib/direct-bridge.js buildInvite`)。
+- 桥的不变量:① 每请求(HTTP 与 upgrade 一致)须带 `x-dshapp-direct: <钥匙>`
+  头,缺/错一律 403 不转发;② `Host` 头改写为 `127.0.0.1:<dsh 实时端口>`
+  (放行本插件管理面的 loopback 门);③ 钥匙头转发前剥除。
+- 直连形态**无中转 E2E**(§5 的 PSK 层只作用于网关中转):Tailscale 链路
+  安全性 = WireGuard;明文 LAN 安全性 = 门禁钥匙,仅防同网陌生邻居。
+- App 侧条目 `directKey` 入主机簿(`x-dshapp-direct` 随全部 HTTP/WS),
+  无网关令牌(删除即删,无吊销);`_withTunnel` 对直连条目跳过装配。

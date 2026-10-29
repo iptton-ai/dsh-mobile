@@ -128,6 +128,25 @@ cordis.patch.yml 的 `dsh-mobile` 行 config(`DSH_MOBILE_*` 环境变量可覆�
 | `publicUrl` | 扫码落地页 | `<gateway>/pair` |
 | `label` | 机器名(缺省 hostname;面板可改,持久化) | — |
 | `iceServers` | ICE 服务器(JSON 数组字符串;缺省公共 STUN,无 TURN;只作用于 Mac 侧 gather,手机侧由网关 `ICE_SERVERS` 下发) | 公共 STUN |
+| `directBridge` | **直连桥**开关(`on` = 监听;仅面板「直连桥」区启停,2026-10-29 起) | 关 |
+| `directBridgePort` | 直连桥监听端口(1024-65535) | `47816` |
+| `directBridgeHost` | 直连桥绑定地址(`0.0.0.0` = 全部网卡;可钉 Tailnet/内网 IP) | `0.0.0.0` |
+| `directBridgeKey` | 直连桥钥匙(32B b64url;首启自动生成并持久化,经二维码带外分发) | 自动 |
+
+### 直连桥(LAN / Tailscale / ZeroTier 零中转,2026-10-29)
+
+手机与这台 Mac 同处可达网络(同一局域网,或同入 Tailscale/ZeroTier 虚拟网)时,
+业务流量可以**完全不经任何网关**:面板「直连桥」区点「启用」,手机 App 扫面板
+上的二维码(`dshapp-direct://connect?u=<桥地址>&k=<钥匙>&l=<机器名>`)即入簿
+直连。要点:
+
+- **桥做三件事**:钥匙门禁(每个请求须带 `x-dshapp-direct` 头,缺/错一律
+  403)、Host 头改写为 `127.0.0.1:<dsh端口>`(放行本插件管理面的 loopback
+  门)、转发到 dsh 的实时端口(dsh 重启漂移免疫);
+- **安全边界**:直连形态无中转 E2E(PSK 层只存在于网关中转)。Tailscale
+  链路由 WireGuard 加密;明文 LAN 的防护就是门禁钥匙(防同网陌生邻居),
+  不承诺更多 —— 不信任所在网络时请走网关中转(扫码配对默认 E2E);
+- 配对/切换/删除仍走 App 主机簿;直连条目无网关令牌,删除即删,无吊销步骤。
 
 \* adminKey 三处任一有效即可;全缺时插件**不再拒绝加载**(2026-08-29 前
 会在启动时 throw),配对/信令以运行时错误文案指路,面板「管理密钥」栏可补。
