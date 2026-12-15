@@ -1,11 +1,13 @@
 // 契约冒烟:mock 宿主 ctx 跑 lib/index.js 的真实 apply(),核对当前 dsh 的
-// 服务形状 —— webServer.register(route) / connection.authenticatedUrl /
-// ctx.inject / ctx.effect —— 以及管理面的 loopback + 同源三重门。零网络、
-// 零副作用,用于每次 dsh 版本升级后的第一道兼容门(node --check 只查语法,
-// 本脚本查契约)。套件跑两轮,覆盖两代宿主:
-//  A. 旧宿主(≤0.1.6):settings 服务带 register(ns, schema, {base}) scope API;
-//  B. 新宿主(≥0.1.7-alpha.2):register 已移除,写面 settings.update(entryId,
-//     patch),读面 config volatile 引用 + 'loader/volatile-update' 事件。
+// 服务形状 —— webServer.register(route)(须显式 auth:'anonymous')/
+// `webserver/entry-url` 收割 launch-token URL(dsh 0.2.2-rc.2 Token Provider
+// 迁移后 Connection.authenticatedUrl 已删)/ settings.update(entryId, patch)
+// 写面 + config volatile 引用 + 'loader/volatile-update' 事件 / ctx.inject /
+// ctx.effect —— 以及管理面的 loopback + 同源三重门。零网络、零副作用,用于
+// 每次 dsh 版本升级后的第一道兼容门(node --check 只查语法,本脚本查契约)。
+// 套件跑两轮(同一宿主形状,差别只在 Token 监听是否贡献签名 URL):
+//  A. token:监听在位 → /api/auth-url 200 交付含 token 的根 URL;
+//  B. no-token:无人贡献 → 503 明确报因(不崩、不谎报)。
 //
 // 用法:node tools/contract-smoke.mjs   (exit 0 = 全部通过)
 const mod = await import(new URL('../lib/index.js', import.meta.url))
@@ -22,7 +24,6 @@ async function runScenario(tag, buildHost) {
   let route = null
   const host = buildHost({
     disposers,
-    setRoute: (r) => { route = r },
     registerRoute: (r) => { route = r; return () => { route = null } },
   })
 
@@ -40,12 +41,20 @@ async function runScenario(tag, buildHost) {
   }
 
   assert(`[${tag}] webServer.register 注册了 prefix 路由`, route !== null && route.kind === 'prefix' && route.path === '/pair')
+  // dsh 0.2.2-rc.2 起路由默认 auth:'required':不显式 anonymous,App 首次取
+  // auth-url(此时还没 cookie)就会被宿主挡在 401/503。
+  assert(`[${tag}] 路由显式 auth:'anonymous'`, route?.auth === 'anonymous', 'auth=' + String(route?.auth))
 
   const h = await call('GET', '/pair/api/host')
   assert(`[${tag}] /api/host 200 + relay 模式`, h.status === 200 && h.json.mode === 'relay', JSON.stringify(h.json))
   assert(`[${tag}] /api/host 回机器名与宿主键`, h.json.label === 'smoke-host' && typeof h.json.host === 'string')
   const auth = await call('GET', '/pair/api/auth-url')
-  assert(`[${tag}] /api/auth-url 200 + 交付 launch token URL`, auth.status === 200 && auth.json.url.endsWith('token=smoke-token'), JSON.stringify(auth.json))
+  if (host.tokenUrl === null) {
+    assert(`[${tag}] /api/auth-url 无人贡献 token → 503 报因`, auth.status === 503 && auth.json.ok === false
+      && /launch token unavailable/.test(String(auth.json.error)), JSON.stringify(auth.json))
+  } else {
+    assert(`[${tag}] /api/auth-url 200 + 交付 launch token URL`, auth.status === 200 && auth.json.url.endsWith('token=smoke-token'), JSON.stringify(auth.json))
+  }
   const labelGet = await call('GET', '/pair/api/label')
   assert(`[${tag}] /api/label GET 可编辑`, labelGet.status === 200 && labelGet.json.editable === true && labelGet.json.label === 'smoke-host', JSON.stringify(labelGet.json))
   const labelPost = await call('POST', '/pair/api/label', { host: '127.0.0.1:45999', 'x-dsh-mobile': '1' }, { label: 'renamed' })
@@ -79,70 +88,49 @@ async function runScenario(tag, buildHost) {
   assert(`[${tag}] dispose 后路由撤销`, route === null)
 }
 
-// ── A. 旧宿主(≤0.1.6):register scope API ─────────────────────────────────
-await runScenario('legacy', ({ disposers, registerRoute }) => {
-  let registeredNs = null
-  let registeredOpts = null
-  const scope = {
-    _v: { label: 'smoke-host' }, _w: [],
-    get() { return this._v },
-    watch(fn) { this._w.push(fn); return () => { this._w = this._w.filter((x) => x !== fn) } },
-    async update(patch) { this._v = { ...this._v, ...patch }; for (const w of this._w) await w(this._v) },
-  }
-  const ctx = {
-    logger: { info() {}, warning() {}, error() {} },
-    get: (n) => (n === 'webServer'
-      ? { port: 45999, register: registerRoute }
-      : n === 'connection'
-        ? { authenticatedUrl: (base) => base + '?token=smoke-token' }
-        : undefined),
-    inject: (deps, fn) => {
-      if (!deps.includes('settings')) return
-      fn({
-        effect: (f) => { const d = f(); if (typeof d === 'function') disposers.push(d) },
-        settings: {
-          register: (ns, schema, opts) => { registeredNs = ns; registeredOpts = opts; return scope },
-        },
-      })
-    },
-    effect: (f) => { const d = f(); if (typeof d === 'function') disposers.push(d) },
-  }
-  // 注册断言放进微任务:apply 内 inject 是同步派发,结束后即可核对。
-  queueMicrotask(() => {
-    assert('[legacy] settings.register 用裸字符串命名空间', registeredNs === 'dsh-mobile', 'ns=' + String(registeredNs))
-    assert('[legacy] settings.register 带 base 层', registeredOpts && registeredOpts.base && registeredOpts.base.label === 'smoke-host')
-  })
-  return { ctx, config: { gateway: '', label: 'smoke-host' }, readPersisted: () => scope.get() }
-})
-
-// ── B. 新宿主(≥0.1.7-alpha.2):update 写面 + volatile 读面 ──────────────────
-await runScenario('volatile', ({ disposers, registerRoute }) => {
-  // 模拟 cordis volatile 投影:config 字段为稳定引用,.get() 读当前值;
-  // settings.update(entryId, patch) 改底层数据后广播 volatile-update 事件。
+// ── 宿主形状(dsh 0.3.0:volatile 投影 + settings.update 写面 + entry-url)────
+// 模拟 cordis volatile 投影:config 字段为稳定引用,.get() 读当前值;
+// settings.update(entryId, patch) 改底层数据后广播 volatile-update 事件。
+// tokenUrl=null 时不挂 webApp、entry-url 无人监听(Token 插件未装的宿主)。
+function buildHost({ disposers, registerRoute, tokenUrl }) {
   const store = { label: 'smoke-host', adminKey: '' }
   const volatileRef = (key) => ({ get: () => store[key] })
-  let updates = []
   const listeners = new Set()
   const settingsService = {
     async update(entryId, patch) {
       assert('[volatile] settings.update 用 entryId=dsh-mobile', entryId === 'dsh-mobile', 'entryId=' + String(entryId))
       Object.assign(store, patch)
-      updates = patch
       for (const fn of listeners) fn()
     },
   }
-  const fakeWs = { port: 45999, register: registerRoute }
+  const fakeWs = {
+    port: 45999, protocol: 'http:',
+    getOrigin: () => 'http://127.0.0.1:45999/',
+    register: registerRoute,
+  }
   const ctx = {
     logger: { info() {}, warning() {}, error() {} },
     get: (n) => (n === 'webServer'
       ? fakeWs
-      : n === 'connection'
-        ? { authenticatedUrl: (base) => base + '?token=smoke-token' }
+      : n === 'webApp' && tokenUrl !== null
+        ? { getAdvertisedUrl: () => 'http://127.0.0.1:45999/' }
         : undefined),
+    emit: (thisArg, ev, base, entries) => {
+      if (tokenUrl === null) return
+      assert('[token] entry-url 以 WebServer 为 thisArg、以 webApp 公布的根 URL 发射',
+        thisArg === fakeWs && ev === 'webserver/entry-url' && base === 'http://127.0.0.1:45999/',
+        JSON.stringify([ev, base]))
+      // 干扰项:异源条目、无 token 条目、双 token 条目都不得被采用(筛选条件
+      // 镜像上游 dsh-client-remote-connection.tokenLoginUrl)。
+      entries.push({ label: 'decoy-origin', url: 'http://other.example/?token=nope', open: false })
+      entries.push({ label: 'decoy-none', url: 'http://127.0.0.1:45999/', open: false })
+      entries.push({ label: 'decoy-double', url: 'http://127.0.0.1:45999/?token=a&token=b', open: false })
+      entries.push({ label: 'dsh web', url: tokenUrl, open: true })
+    },
     inject: (deps, fn) => {
       if (!deps.includes('settings')) return
       fn({
-        // 新宿主腿:无 register;fiber.entry.options.id 提供 entryId。
+        // fiber.entry.options.id 提供 entryId。
         fiber: { entry: { options: { id: 'dsh-mobile' } } },
         on: (ev, cb) => {
           if (ev !== 'loader/volatile-update') return () => {}
@@ -157,6 +145,7 @@ await runScenario('volatile', ({ disposers, registerRoute }) => {
   }
   return {
     ctx,
+    tokenUrl,
     config: {
       gateway: '',
       label: volatileRef('label'),
@@ -164,6 +153,9 @@ await runScenario('volatile', ({ disposers, registerRoute }) => {
     },
     readPersisted: () => ({ label: store.label, adminKey: store.adminKey }),
   }
-})
+}
+
+await runScenario('token', (o) => buildHost({ ...o, tokenUrl: 'http://127.0.0.1:45999/?token=smoke-token' }))
+await runScenario('no-token', (o) => buildHost({ ...o, tokenUrl: null }))
 
 console.log('\n' + (process.exitCode ? 'CONTRACT SMOKE FAILED' : 'CONTRACT SMOKE OK ✅ ' + checks.length + ' checks'))

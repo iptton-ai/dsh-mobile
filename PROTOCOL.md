@@ -165,3 +165,29 @@ PSK 经配对二维码 fragment **带外**分发(`#...&k=<32B b64url>`),永不�
   安全性 = WireGuard;明文 LAN 安全性 = 门禁钥匙,仅防同网陌生邻居。
 - App 侧条目 `directKey` 入主机簿(`x-dshapp-direct` 随全部 HTTP/WS),
   无网关令牌(删除即删,无吊销);`_withTunnel` 对直连条目跳过装配。
+
+## 7. 宿主 cookie 链(宿主侧事实,dsh 0.3.0-rc.2 活体对拍,2026-12-16)
+
+三条链路(loopback 桌面 / 网关中转 / 直连桥)在宿主眼里完全同构:请求到达宿主时
+`Host` 恒为 `127.0.0.1:<dsh 实时端口>`(中转由网关改写,直连由桥改写)。
+
+1. **取 launch token**:`GET /pair/api/auth-url`(无需 cookie;本插件路由显式
+   `auth:'anonymous'`,自有 loopback Host + 同源 + 写操作专用头三重门)→
+   `{ok:true,url:'http://127.0.0.1:<端口>/?token=<43 字符 b64url>'}`。
+   宿主侧来源:`connection.authenticatedUrl` 已随 v0.2.2-rc.2 Token Provider 迁移删除,
+   插件按需以 WebServer 为 thisArg 发 `webserver/entry-url` 事件,取 Token 插件
+   追加的条目;无人贡献回 503。App **只取 token**,不用该 URL 的 authority。
+2. **兑换 cookie**:App 对**自己的 base**(本地回环代理 / 直连桥地址)发
+   `GET /?token=<token>` → `303 See Other` + `location: ./` +
+   `set-cookie: dsh-auth-<sha256(authority) 的 b64url>=v1.<payload b64url>.<HMAC-SHA256 b64url>; Max-Age=2592000; Path=/; HttpOnly; SameSite=Strict`
+   (payload JSON:`{version:1, deviceKind, nonce, authority, issuedAt, expiresAt}`;
+   `authority` = 宿主看到的 Host)。token 每宿主进程一个,重开 launch URL 即续签。
+3. **鉴权**:`/api/*`(一元 RPC)与 `Upgrade /api/remote.mux`(唯一 WS)都认该
+   cookie;无 cookie 一律 401。签名密钥存宿主 credentials,宿主重启不失效;
+   每个登录一个 Peer,吊销走宿主「设备」页。
+
+对照事实(v0.2.x → 0.3.0-rc.2):交换入口 `GET /?token=`、cookie 命名/格式(v1)
+与 30 天有效期未变(上游 README:「Cookie formats and /connect remain」);v2 cookie
+只属于 API 客户端走 `/connect` 的那条路(App 不用,每个 API Peer 仅一条 mux、
+断开即吊销)。同 hostname 各端口各一枚 cookie,App 的 cookie 罐须按 authority 分桶
+(现状如此)。

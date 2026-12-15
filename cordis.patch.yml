@@ -1,21 +1,23 @@
-# dsh plugin add 后,把下面这段合并进 profile 的 cordis.patch.yml
-#(~/.dsh/profiles/web/cordis.patch.yml),config 按你的部署改。
-# CF Worker 网关 + P2P 形态:网关(dsh-gateway-worker,如 dsh.pan2017.cn)
-# 只做配对 + 信令;业务流量手机↔Mac WebRTC 直连,零中转、零隧道、零 ssh。
+# dsh-mobile 组合包自带的 patch(package.json 的 dsh.bundle.patch):`dsh plugin add` /
+# 桌面 App 插件页 Add plugin 装完即作为组合包层自动生效,**无需也不要手工合并**
+# 进 profile 的 cordis.patch.yml(重复插入会让同一批 id 在组合树里出现两次)。
+# 中转形态:网关(dsh-gateway-worker,如 dsh.pan2017.cn)做配对 + WS 中转数据面。
 #
-# 目录浏览钉死(移动端在 App 里选宿主文件夹/添加工作区):官方 auto 选择器在
-# 桌面形态(loopback 绑定 + GUI 会话启动)解析成 native —— 宿主屏弹 OS 对话框,
-# 远程客户端无法驱动,host.listDirectory / host.createDirectory 会被服务端拒绝
-# (directory-picker-unavailable)。服务移动端的主机禁用 auto 行,改挂 browse
-# 交互(后端 + web 前端成对,缺一不可:只挂后端会让桌面 web 的入口消失)。
-# 代价:桌面 web「添加工作区」也从 OS 对话框变成网页内浏览。
+# 目录浏览钉死(移动端在 App 里选宿主文件夹/添加工作区):官方自适应选择器在
+# 桌面形态(loopback 绑定 + GUI 会话启动)按宿主事实解析成 native —— 宿主屏弹
+# OS 对话框,远程客户端无法驱动,directoryPicker/list|createDirectory 会被服务端
+# 拒绝(directory-picker-unavailable)。服务移动端的主机禁用自适应行,改挂 browse
+# 后端(Host 侧 ctx.directoryPicker)。
+# dsh 0.2.3-alpha.3 起 browse/native 两个浏览器面是 web-app 组合包的常驻行,只注册
+# Component Factory、不再占目录流槽位;占位由自适应行的浏览器半边完成。自适应行
+# 禁用后没人占位,故本包 client.js 自己把目录流固定接到 directory.browser.web
+# (桌面 web「添加工作区」仍是网页内浏览)。不要再插入 ui-directory-picker-browse 行:
+# web-app 组合包已带该 id。
 - id: directory-picker
   disabled: true
 - insert:
     - id: directory-picker-browse
       name: '@deepseek-ai/dsh-host-directory-picker-browse'
-    - id: ui-directory-picker-browse
-      name: '@deepseek-ai/dsh-client-ui-directory-picker-browse'
     - id: dsh-mobile
       name: 'dsh-mobile'
       config:

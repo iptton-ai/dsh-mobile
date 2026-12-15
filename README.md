@@ -37,7 +37,10 @@ DeepSeek Harness 的移动接入插件:网关(Cloudflare Worker,
 
 前置:
 - 网关 Worker 已部署(配对 + `/relay/*` 中转 + `/admin/*` 管理面);
-- 手机 App 为走中转的版本(2026-09-10 起)。
+- 手机 App 为走中转的版本(2026-09-10 起);
+- 宿主 dsh **≥ 0.3.0-rc.2**(`package.json` 的 `engines.dsh`,0.3 起插件管理器据此
+  拒载不兼容版本);0.1.7 ~ 0.2.x 宿主请用 dsh-mobile 0.2.0;
+- 本地目录安装(link)时先在包内 `npm install`:宿主不替插件装 npm 依赖。
 
 ### 1. 装插件
 
@@ -45,7 +48,15 @@ DeepSeek Harness 的移动接入插件:网关(Cloudflare Worker,
 因此它是一个**组合包**:标准安装命令(`dsh plugin add` / 桌面 App 插件页
 **Add plugin**)装完即被 reconcile 自动登记进 profile `package.json` 的
 `dsh.profile.bundles` 并启用;它自带的 patch 作为组合包层自动生效(禁用官方
-native 目录选择器 + 挂 browse 双前端 + 插入 `dsh-mobile` 行)。
+自适应目录选择器 + 挂 browse 后端 + 插入 `dsh-mobile` 行;目录流的网页内浏览
+面由本包 client.js 占位,见「上游兼容性 » 0.3.0-rc.2」)。
+
+> **插件行开着却「不激活」(侧栏没有「移动接入」、App 连不上)先查包内依赖**:
+> `add ./dsh-mobile` / Add plugin 选本地目录是 link 安装,`@deepseek-ai/schemastery`
+> 与 `qrcode-generator` 必须在包内 `node_modules` 才解析得到;目录被清理过就
+> `npm ci` 一次。这类加载失败不落盘(宿主 stderr 只留在 Electron 主进程内存),
+> 插件页只表现为开关是开的。自检:
+> `ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" -e "import('file://<插件目录>/lib/index.js')"`。
 
 **`dsh web` / 其他 CLI profile(dsh 0.1.7+ 与 0.2.x 同一命令):**
 
@@ -53,7 +64,7 @@ native 目录选择器 + 挂 browse 双前端 + 插入 `dsh-mobile` 行)。
 dsh plugin --profile web add github:iptton-ai/dsh-mobile   # 或本地目录: add ./dsh-mobile
 ```
 
-**DeepSeek Harness 桌面 App(desktop profile,0.2.x):** desktop profile 被
+**DeepSeek Harness 桌面 App(desktop profile,0.2.x / 0.3.x):** desktop profile 被
 Electron 独占,外部 `dsh` 二进制会被拒(profile "desktop" is managed
 exclusively by the Electron application);用 App 自带的 CLI 入口(以
 ELECTRON_RUN_AS_NODE 跑 asar 里的 desktop-host cli.js,自带钉版 pnpm):
@@ -192,6 +203,68 @@ node tools/plugin-live-smoke.mjs                                            # �
 通过判据:消息经 P2P 通道原样返回(业务流量不经过 Worker)。
 
 ## 上游兼容性
+
+**已适配 dsh `0.3.0-rc.2`(上一适配版 0.2.1-rc.1;2026-12-16。`engines.dsh: ^0.3.0-rc.2`)**。
+症状:升级后插件行「开关开着却不激活」,侧栏入口消失,App 取 auth-url 失败。
+三处上游破坏面 + 一处环境坑:
+
+- **路由默认鉴权**(v0.2.2-rc.2 Token Provider 迁移):WebServer 路由默认
+  `auth:'required'`,未声明的路由把无 cookie 请求挡在 401/503 —— 而
+  `/pair/api/auth-url` 恰恰要在 App 还没 cookie 时可达。→ `ws.register(route)`
+  显式 `auth:'anonymous'`(管理面自有的 loopback Host + 同源 + 写操作专用头
+  三重门不变)。
+- **`connection.authenticatedUrl` 已删除**:launch token 只存在于 Token 插件
+  (`@deepseek-ai/dsh-host-authentication-token`)的私有 WeakMap,对外唯一通道是
+  `webserver/entry-url` 事件。→ `/api/auth-url` 改为按需以 WebServer 为 thisArg
+  发该事件,从 entries 里挑「同 origin/pathname + 恰一个非空 token」的条目
+  (镜像上游 `dsh-client-remote-connection.tokenLoginUrl`),不依赖启动期那一次
+  发布的时序;无人贡献时回 503 明确报因。App 侧兑换链不变(`GET /?token=` →
+  303 + `dsh-auth-<sha256>=v1.…`,authority 绑定,30 天),见 PROTOCOL.md §7。
+- **目录选择器改常驻工厂**(v0.2.3-alpha.3):browse/native 两个浏览器面成了
+  web-app 组合包的常驻行,只注册 Component Factory;目录流槽位的占位归自适应行
+  的浏览器半边。本包禁用自适应行后没人占位,ui-workspace 会把「添加工作区」判为
+  不可用。→ patch 删掉 `ui-directory-picker-browse` 插入行(与组合包自带行同 id
+  重复,会让该 id 在插件页不可寻址),`client.js` 复刻其浏览器半边的 browse 分支:
+  注册统一工厂 `directory.browser`(root,固定转发 `directory.browser.web`)+
+  占三个 `directoryFlow` 槽位;自适应行在位时(统一工厂已有定义)整体让位。
+- **环境坑:插件目录缺 `node_modules`**(见「安装 » 1」)。link 安装时宿主不替
+  插件装 npm 依赖,任一依赖解析不到,插件行就 enabled 而不激活,且无落盘日志。
+
+客户端面核对无破坏:`__ModuleLoader__.load({id,factory})` + `require('react')`
+(现 React 19;本插件只用 useState/useRef/createElement)+ `slots.inject/register`
+与 `sidebar.footer.action` 槽位均在位;手写 bundle 无 `meta` 可省略。
+
+复验(2026-12-16,对桌面 App 自带 dsh 0.3.0-rc.2,全部 exit 0):
+
+```bash
+node --check lib/index.js && node --check lib/client.js   # 语法门
+node tools/contract-smoke.mjs                             # 契约门:mock 宿主跑真实 apply(),41 项(零网络)
+ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" \
+  tools/host-live-smoke.mjs                               # 真宿主门:已装 dsh 的真 cordis+WebServer,14 项(零外网;0.3 包要求 Node ≥24.22.3)
+node tools/client-guard-smoke.mjs                         # 客户端门:入口可见性矩阵 + 目录流占位/让位,54 项(零网络)
+node tools/crypto-vectors.mjs                             # E2E 加密向量自检,6 cases(零网络)
+node tools/direct-bridge-smoke.mjs                        # 直连桥:真 TCP 三不变量,18 项(零外网)
+node tools/teardown-guard-smoke.mjs                       # 宿主退出兜底门,3 项(零网络)
+```
+
+`host-live-smoke.mjs` 仍是升级后的第一道硬门:用**已装 dsh** 的真实
+cordis/WebServer 跑本插件真实 apply(),真实 HTTP 逐项断言(真实 prefix 路由、
+真实路由鉴权策略 —— 含「不声明 auth 的对照路由对无 cookie 请求 503」、真实 .port、
+真实 `webserver/entry-url` 派发、管理面三重门、dispose 下线)。settings 与 Token
+插件本体各拖一串持久化/Loader 依赖,给同形桩;settings 写面由 contract-smoke 覆盖。
+桌面 App 的 dsh 包在 asar 里:先解包再指路径
+(`npx @electron/asar extract "/Applications/DeepSeek Harness.app/Contents/Resources/app.asar" /tmp/dsh-asar`
+→ `DSH_GLOBAL_ROOT=/tmp/dsh-asar/dsh/node_modules`);不设则取 `npm root -g` 下的
+`@deepseek-ai/dsh/node_modules`(残缺时直接报错)。
+
+活体:桌面 App 不必重启 —— 插件页把 `dsh-mobile` 开关关再开(或 plugin_manager
+`set_plugin`)即重组生效,随后 `curl -H 'Host: 127.0.0.1:<端口>' http://127.0.0.1:<端口>/pair/api/auth-url`
+应回 `{"ok":true,"url":…/?token=…}`。仅首次装包需要重启 App(窗口的模块清单是
+启动快照);重组后入口没出现就刷新窗口。
+
+---
+
+### 历史:0.1.6-alpha.2(上一记录版 0.1.6-alpha.1)
 
 已核对 dsh **`0.1.6-alpha.2`**(上一记录版 `0.1.6-alpha.1`):本插件触点全部
 兼容,**无代码改动**。上游这轮变化集中在本插件不触及的面:session-controller
