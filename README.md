@@ -38,8 +38,8 @@ DeepSeek Harness 的移动接入插件:网关(Cloudflare Worker,
 前置:
 - 网关 Worker 已部署(配对 + `/relay/*` 中转 + `/admin/*` 管理面);
 - 手机 App 为走中转的版本(2026-09-10 起);
-- 宿主 dsh **≥ 0.3.0-rc.2**(`package.json` 的 `engines.dsh`,0.3 起插件管理器据此
-  拒载不兼容版本);0.1.7 ~ 0.2.x 宿主请用 dsh-mobile 0.2.0;
+- 宿主 dsh **≥ 0.4.0-rc.1**(`package.json` 的 `engines.dsh`,0.3 起插件管理器据此
+  拒载不兼容版本);0.1.7 ~ 0.3.x 宿主请用 dsh-mobile 0.3.0;
 - 本地目录安装(link)时先在包内 `npm install`:宿主不替插件装 npm 依赖。
 
 ### 1. 装插件
@@ -49,7 +49,7 @@ DeepSeek Harness 的移动接入插件:网关(Cloudflare Worker,
 **Add plugin**)装完即被 reconcile 自动登记进 profile `package.json` 的
 `dsh.profile.bundles` 并启用;它自带的 patch 作为组合包层自动生效(禁用官方
 自适应目录选择器 + 挂 browse 后端 + 插入 `dsh-mobile` 行;目录流的网页内浏览
-面由本包 client.js 占位,见「上游兼容性 » 0.3.0-rc.2」)。
+面由本包 client.js 占位,见「上游兼容性 » 0.4.0-rc.1」)。
 
 > **插件行开着却「不激活」(侧栏没有「移动接入」、App 连不上)先查包内依赖**:
 > `add ./dsh-mobile` / Add plugin 选本地目录是 link 安装,`@deepseek-ai/schemastery`
@@ -204,7 +204,46 @@ node tools/plugin-live-smoke.mjs                                            # �
 
 ## 上游兼容性
 
-**已适配 dsh `0.3.0-rc.2`(上一适配版 0.2.1-rc.1;2026-12-16。`engines.dsh: ^0.3.0-rc.2`)**。
+**已适配 dsh `0.4.0-rc.1`(上一适配版 0.3.0-rc.2;2026-12-28。`engines.dsh: ^0.4.0-rc.1`,包版本 0.4.0)**。
+0.4 对插件只有两处需要动:
+
+- **版本门槛**:`engines.dsh` 从 `^0.3.0-rc.2` 提到 `^0.4.0-rc.1`;不改会被插件管理器以
+  `incompatible-version` 直接拒载(行 enabled 却不激活)。
+- **目录流槽位新增第四个**(v0.4.0-alpha.1「工作区拥有环境」):`@deepseek-ai/dsh-client-ui-workspace`
+  用「编辑工作区」对话框取代重命名,并新增 `workspace.dialogs.directoryFlow` 槽位
+  (「添加文件夹」入口)。本包禁用官方自适应选择器后需照它的浏览器半边一并占位 →
+  `client.js` 的 `DIRECTORY_HOLES` 扩到 4 个;少占这个槽位时「编辑工作区 → 添加文件夹」
+  不会出现。
+
+其余触点逐项复核无变化:`webServer.register/port`、`webserver/entry-url` 事件、
+`settings.update(entryId, patch)` + `loader/volatile-update`、`ctx.inject/effect`、
+客户端 `__ModuleLoader__.load` + `slots.inject/register/registerFactory` 与
+`sidebar.footer.action` 槽位。patch 里 `directory-picker` 禁用行与
+`directory-picker-browse` 插入行在 0.4 组合树里 id 仍有效(web-app 常驻的
+`ui-directory-picker-browse/native` 行只注册工厂,不占槽位)。
+
+复验(2026-12-28,对桌面 App 自带 dsh 0.4.0-rc.1,全部 exit 0):
+
+```bash
+node --check lib/index.js && node --check lib/client.js   # 语法门
+node tools/contract-smoke.mjs                             # 契约门 41 项
+DSH_GLOBAL_ROOT=~/.dsh/host-tree/0.4.0-rc.1/node_modules ELECTRON_RUN_AS_NODE=1 \
+  "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" \
+  tools/host-live-smoke.mjs                               # 真宿主门 14 项(0.4.0-rc.1)
+node tools/client-guard-smoke.mjs                         # 客户端门 54 项(4 个目录流槽位)
+node tools/crypto-vectors.mjs                             # 6 cases
+node tools/direct-bridge-smoke.mjs                        # 18 项
+node tools/teardown-guard-smoke.mjs                       # 3 项
+```
+
+活体(desktop profile 0.4.0-rc.1,plugin_manager `set_bundle dsh-mobile` 重组后):
+`/pair/api/host` 200、`/pair/api/auth-url` 200 交付签名 URL、`/pair/api/label` 200
+且 `editable:true`(entryId 在 0.4 仍解析到 `dsh-mobile`)。
+
+---
+
+### 历史:0.3.0-rc.2(上一适配版 0.2.1-rc.1;2026-12-16)
+
 症状:升级后插件行「开关开着却不激活」,侧栏入口消失,App 取 auth-url 失败。
 三处上游破坏面 + 一处环境坑:
 
@@ -226,7 +265,7 @@ node tools/plugin-live-smoke.mjs                                            # �
   不可用。→ patch 删掉 `ui-directory-picker-browse` 插入行(与组合包自带行同 id
   重复,会让该 id 在插件页不可寻址),`client.js` 复刻其浏览器半边的 browse 分支:
   注册统一工厂 `directory.browser`(root,固定转发 `directory.browser.web`)+
-  占三个 `directoryFlow` 槽位;自适应行在位时(统一工厂已有定义)整体让位。
+  占三个 `directoryFlow` 槽位(0.4 起为四个);自适应行在位时(统一工厂已有定义)整体让位。
 - **环境坑:插件目录缺 `node_modules`**(见「安装 » 1」)。link 安装时宿主不替
   插件装 npm 依赖,任一依赖解析不到,插件行就 enabled 而不激活,且无落盘日志。
 

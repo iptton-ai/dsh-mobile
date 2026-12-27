@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "DshAPP mobile access for DeepSeek Harness: CF Worker gateway (pairing + WS relay data plane, E2E-encrypted), relay is the only data link.",
   "type": "module",
   "main": "lib/index.js",
@@ -16,7 +16,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.4.0-rc.1"
   },
   "dsh": {
     "manifestVersion": 1,

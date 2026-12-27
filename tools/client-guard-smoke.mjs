@@ -1,7 +1,7 @@
 // 客户端入口冒烟:跑 lib/client.js 的真实 factory + apply(),核对两件事:
 // ① 侧栏 foot「移动接入」入口的可见性矩阵 —— 哪些源该挂、哪些源不该挂;
 // ② 目录流占位(dsh 0.2.3-alpha.3 起)—— 统一工厂 directory.browser 固定转发
-//    browse 面 + 占三个 directoryFlow 槽位,以及自适应选择器在位时的让位。零网络、零 DOM、
+//    browse 面 + 占四个 directoryFlow 槽位(0.4 起含编辑工作区对话框),以及自适应选择器在位时的让位。零网络、零 DOM、
 // 零依赖,用于每次改守卫/升级 dsh 后的第一道客户端门(node --check 只查语法,
 // 本脚本查行为)。
 //
@@ -72,7 +72,7 @@ function runApply(location, { factoryTaken = false, occupied = [] } = {}) {
   return { registered, injected, factories, applyResult }
 }
 
-const DIRECTORY_HOLES = ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']
+const DIRECTORY_HOLES = ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow', 'workspace.dialogs.directoryFlow']
 
 // [标签, location, 是否应挂入口]
 const matrix = [
@@ -109,9 +109,9 @@ for (const [label, location, expected] of matrix) {
     calls.length === 1 && calls[0].name === 'directory.browser.web' && calls[0].props.open === true
       && calls[0].props.onPicked === 'picked' && calls[0].opts.fallback === null, JSON.stringify(calls))
   const holes = registered.filter((r) => DIRECTORY_HOLES.includes(r.name))
-  assert(`      目录流:三个目录流槽位各占一位(${label})`,
-    holes.length === 3 && [...new Set(holes.map((h) => h.name))].sort().join() === [...DIRECTORY_HOLES].sort().join()
-      && injected.filter((n) => DIRECTORY_HOLES.includes(n)).length === 3,
+  assert(`      目录流:四个目录流槽位各占一位(${label})`,
+    holes.length === 4 && [...new Set(holes.map((h) => h.name))].sort().join() === [...DIRECTORY_HOLES].sort().join()
+      && injected.filter((n) => DIRECTORY_HOLES.includes(n)).length === 4,
     JSON.stringify({ holes: holes.map((h) => h.name), injected }))
   const outletCalls = []
   holes[0]?.component({ renderFactorySlot: renderProbe(outletCalls), ...OWNER })
@@ -136,8 +136,8 @@ assert('exports.inject 声明 slots', Array.isArray(mod.inject) && mod.inject.in
   // 统一工厂注册成功但某个槽位已被别人占(单槽位重复注册会 throw)→ 该槽位跳过。
   const { registered } = runApply({ protocol: 'http:', hostname: '127.0.0.1' }, { occupied: ['sidebar.workspaces.directoryFlow'] })
   const holes = registered.filter((r) => DIRECTORY_HOLES.includes(r.name)).map((r) => r.name)
-  assert('让位:已占用的槽位不重复注册,其余两槽位照占',
-    holes.length === 2 && !holes.includes('sidebar.workspaces.directoryFlow'), JSON.stringify(holes))
+  assert('让位:已占用的槽位不重复注册,其余三槽位照占',
+    holes.length === 3 && !holes.includes('sidebar.workspaces.directoryFlow'), JSON.stringify(holes))
 }
 
 const failed = checks.filter((c) => !c.ok).length
